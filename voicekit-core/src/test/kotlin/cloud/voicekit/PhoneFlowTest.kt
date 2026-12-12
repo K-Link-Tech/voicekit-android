@@ -19,12 +19,12 @@ class PhoneFlowTest {
     @Volatile private var tokenCalls = 0
     private val transport get() = transports.last()
 
-    private fun makePhone(callWaiting: CallWaiting = CallWaiting.ALLOW) {
+    private fun makePhone(callWaiting: CallWaiting = CallWaiting.ALLOW, reconnectMinDelay: Double = 0.05) {
         media = FakeMediaEngine()
         val config = Phone.Config(
             tokenProvider = { tokenCalls++; testToken },
             displayName = "Agent One",
-            reconnectMinDelay = 0.05,
+            reconnectMinDelay = reconnectMinDelay,
             qualityInterval = 0.0,
             callWaiting = callWaiting,
         )
@@ -381,6 +381,32 @@ class PhoneFlowTest {
         waitUntil(phone) { t2.requests("INVITE").size == 1 }
         assertEquals(1, media.sessions[0].iceRestarts)
         assertEquals("fs1", t2.requests("INVITE")[0].to?.tag)
+    }
+
+    @Test fun reconnectNowSkipsTheBackoff() {
+        phone.stop()
+        makePhone(reconnectMinDelay = 60.0)
+        register()
+        transport.drop()
+        waitUntil(phone) { phone.state.registration == RegistrationState.RECONNECTING }
+        Thread.sleep(200)
+        assertEquals(1, transports.size, "waits out its 60 s backoff")
+        phone.reconnectNow()
+        waitUntil(phone) { transports.size == 2 && transports[1].requests("REGISTER").size == 1 }
+    }
+
+    @Test fun reconnectNowLeavesAWorkingPhoneAndItsCallAlone() {
+        val (call, _) = connectedOutgoing()
+        phone.reconnectNow()
+        Thread.sleep(200)
+        assertEquals(1, transports.size)
+        assertEquals(CallStatus.TALKING, call.info.status)
+        assertEquals(RegistrationState.REGISTERED, phone.state.registration)
+    }
+
+    @Test fun reconnectNowStartsAnIdlePhone() {
+        phone.reconnectNow()
+        waitUntil(phone) { transports.lastOrNull()?.requests("REGISTER")?.size == 1 }
     }
 
     @Test fun networkChangeReconnects() {
