@@ -261,6 +261,42 @@ class PhoneFlowTest {
         waitUntil(phone) { "ended:REMOTE:Canceled" in listener.events }
     }
 
+    private fun cancelPush(callId: String, sentAt: Long?) =
+        PushMessage("cancel", callId, "", null, "1000", null, "ended", sentAt)
+
+    @Test fun cancelPushEndsAStuckRingingCall() {
+        // The SIP CANCEL was lost: the cancel push ends the call, so later calls are not refused Busy.
+        phone.stop()
+        makePhone(CallWaiting.REJECT)
+        register()
+        transport.deliver(incomingInvite())
+        waitUntil(phone) { listener.incoming.size == 1 }
+        val call = listener.incoming[0]
+        phone.handleCancelPush(cancelPush("other-call", System.currentTimeMillis() + 1000))
+        Thread.sleep(200)
+        assertEquals(CallStatus.RINGING, call.info.status, "a cancel for another call changes nothing")
+        phone.handleCancelPush(cancelPush("vk-in", System.currentTimeMillis() + 1000))
+        waitUntil(phone) { call.info.status == CallStatus.ENDED }
+        assertEquals(1, transport.responses(487).size)
+        assertTrue("ended:REMOTE:Canceled" in listener.events)
+        transport.deliver(incomingInvite("in-2", "z9hG4bKin2"))
+        waitUntil(phone) { listener.incoming.size == 2 }
+        assertEquals(0, transport.responses(486).size, "the next call rings")
+    }
+
+    @Test fun cancelPushKeepsACallThatCameAfterIt() {
+        // The next queue round's INVITE for the same VoiceKit call came after the cancel was sent.
+        register()
+        val sent = System.currentTimeMillis() - 1000
+        transport.deliver(incomingInvite())
+        waitUntil(phone) { listener.incoming.size == 1 }
+        val call = listener.incoming[0]
+        phone.handleCancelPush(cancelPush("vk-in", sent))
+        Thread.sleep(300)
+        assertEquals(CallStatus.RINGING, call.info.status)
+        assertEquals(0, transport.responses(487).size)
+    }
+
     @Test fun incomingReject() {
         register()
         transport.deliver(incomingInvite())
