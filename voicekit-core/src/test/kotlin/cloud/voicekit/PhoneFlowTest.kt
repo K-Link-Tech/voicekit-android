@@ -9,6 +9,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PhoneFlowTest {
@@ -295,6 +296,23 @@ class PhoneFlowTest {
         Thread.sleep(300)
         assertEquals(CallStatus.RINGING, call.info.status)
         assertEquals(0, transport.responses(487).size)
+    }
+
+    @Test fun cancelPushEndsOnlyTheRoundItWasSentFor() {
+        // The notification layer asks the same question: a late cancel from round 1 must leave
+        // round 2 (same VoiceKit call id, INVITE after the cancel was sent) alone.
+        register()
+        transport.deliver(incomingInvite())
+        waitUntil(phone) { listener.incoming.size == 1 }
+        val call = listener.incoming[0]
+        val now = System.currentTimeMillis()
+        assertTrue(phone.cancelPushEnds(call, cancelPush("vk-in", now + 1000), now + 1000))
+        assertTrue(phone.cancelPushEnds(call, cancelPush("vk-in", null), now + 1000), "no sent time: trust arrival")
+        assertFalse(phone.cancelPushEnds(call, cancelPush("vk-in", now - 5000), now + 1000), "sent before this round rang")
+        assertFalse(phone.cancelPushEnds(call, cancelPush("vk-in", now + 1000), now - 5000), "arrived before this round rang")
+        assertFalse(phone.cancelPushEnds(call, cancelPush("other-call", now + 1000), now + 1000))
+        val ring = PushMessage("call", "vk-in", "", null, "1000", null, null, now + 1000)
+        assertFalse(phone.cancelPushEnds(call, ring, now + 1000), "only cancel pushes")
     }
 
     @Test fun incomingReject() {
